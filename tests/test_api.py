@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 HERE = pathlib.Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(HERE), str(HERE / "offline")]
 import app as A  # noqa: E402
+import check_live  # noqa: E402
 import drift as D  # noqa: E402
 import features as F  # noqa: E402
 import fetch_models  # noqa: E402
@@ -135,3 +136,15 @@ def test_fetch_refuses_a_changed_file(tmp_path):
     with pytest.raises(SystemExit):
         fetch_models.main(tmp_path / "models", lock)
     assert not (tmp_path / "models" / "a.pkl").exists()
+
+
+@pytest.mark.parametrize("health, drift, exit_code", [
+    ((0, None), None, 1),
+    ((200, {"model": "x"}), (503, None), 0),
+    ((200, {"model": "x"}), (500, None), 1),
+    ((200, {"model": "x"}), (200, {"status": "ok", "errors": [], "reasons": []}), 0),
+    ((200, {"model": "x"}), (200, {"status": "drift", "errors": [], "reasons": ["r"]}), 1),
+])
+def test_daily_check_only_fails_on_real_problems(health, drift, exit_code, monkeypatch):
+    monkeypatch.setattr(check_live, "get", lambda url, **k: health if url.endswith("/health") else drift)
+    assert check_live.main("http://x") == exit_code
