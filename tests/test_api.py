@@ -209,3 +209,32 @@ def test_an_answer_without_readings_is_a_503(monkeypatch):
 ])
 def test_predict_needs_the_hours_the_lags_look_at(rows, status):
     assert client.post("/predict", json={"city": "manila", "readings": rows}).status_code == status
+
+
+def test_forecast_times_and_each_city_reads_its_own_data(monkeypatch):
+    monkeypatch.setattr(F, "fetch_recent", lambda city, past_days: live(city["id"], ahead=0))
+    for city in ("manila", "cebu"):
+        r = client.get(f"/forecast/{city}").json()
+        assert r["now"]["pm2_5"] == round(float(live(city)["pm2_5"].iloc[-1]), 1)
+        now = pd.Timestamp(r["now"]["time"])
+        assert [pd.Timestamp(f["time"]) - now for f in r["forecast"]] == [pd.Timedelta(hours=h) for h in F.HORIZONS]
+
+
+@pytest.mark.parametrize("path, seconds", [("/forecast/manila", 600), ("/drift", 3600)])
+def test_cached_answers_expire(path, seconds, monkeypatch):
+    asked = []
+
+    def source(city, past_days):
+        asked.append(city["id"])
+        return live(city["id"], 216, 0)
+    monkeypatch.setattr(F, "fetch_recent", source)
+    clock = [1000 * seconds]
+    monkeypatch.setattr(A.time, "time", lambda: clock[0])
+    client.get(path)
+    first = len(asked)
+    clock[0] += seconds - 1
+    client.get(path)
+    assert len(asked) == first
+    clock[0] += 1
+    assert client.get(path).status_code == 200
+    assert len(asked) == 2 * first
