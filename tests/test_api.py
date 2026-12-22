@@ -1,0 +1,137 @@
+import datetime as dt
+import json
+import pathlib
+import sys
+
+import numpy as np
+import pandas as pd
+import pytest
+import requests
+from fastapi.testclient import TestClient
+
+HERE = pathlib.Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(HERE), str(HERE / "offline")]
+import app as A  # noqa: E402
+import drift as D  # noqa: E402
+import features as F  # noqa: E402
+import fetch_models  # noqa: E402
+import model as M  # noqa: E402
+import score  # noqa: E402
+
+client = TestClient(A.app)
+RAW = score.load()
+
+
+def window(city="manila", hours=72):
+    w = RAW[RAW["city"] == city].tail(hours)
+    return w[["time", *D.RAW]].astype({"time": str}).to_dict("records")
+
+
+def week(end=None):
+    end = end or RAW["time"].max()
+    return RAW[(RAW["time"] <= end) & (RAW["time"] > end - pd.Timedelta(days=9))]
+
+
+@pytest.fixture(autouse=True)
+def fresh(monkeypatch):
+    """No test may touch the network, and none may reuse another's cache."""
+    def offline(*a, **k):
+        raise requests.ConnectionError("no network in tests")
+    monkeypatch.setattr(requests, "get", offline)
+    monkeypatch.setattr(F.time, "sleep", lambda s: None)
+    A.cached_forecast.cache_clear()
+    A.cached_drift.cache_clear()
+
+
+def test_predict_matches_the_offline_table():
+    r = client.post("/predict", json={"city": "manila", "readings": window()})
+    assert r.status_code == 200
+    row = F.make_features(RAW[RAW["city"] == "manila"]).tail(1)
+    for f in r.json()["forecast"]:
+        want = [float(v[0]) for v in M.predict(row, f["hours_ahead"])]
+        assert [f["pm2_5"], f["low"], f["high"]] == pytest.approx(want, abs=0.051)
+        assert f["low"] <= f["pm2_5"] <= f["high"]
+
+
+def test_model_beats_naive_on_the_holdout():
+    for r in score.holdout(RAW):
+        assert r["model_mae"] < r["naive_mae"], r
+
+
+def test_readings_in_any_order_and_timezone_give_the_same_answer():
+    rows = window()
+    utc = [{**r, "time": (dt.datetime.fromisoformat(r["time"]) - dt.timedelta(hours=8)).isoformat() + "Z"} for r in rows]
+    answers = [client.post("/predict", json={"city": "manila", "readings": x}).json() for x in (rows, rows[::-1], utc)]
+    assert answers[0] == answers[1] == answers[2]
+
+
+@pytest.mark.parametrize("change, status", [
+    ({"city": "atlantis"}, 422),
+    ({"readings": window(hours=48)}, 422),
+    ({"readings": window() * 4}, 422),
+    ({"readings": [{**r, "pm2_5": -1} for r in window()]}, 422),
+    ({"readings": [{**r, "surprise": 1} for r in window()]}, 422),
+    ({"readings": [{**window()[0], "time": "2020-01-01T00:00"}, *window()]}, 422),
+    ({"readings": [{"time": r["time"], "pm2_5": r["pm2_5"]} for r in window()]}, 200),
+])
+def test_input_limits(change, status):
+    assert client.post("/predict", json={"city": "manila", "readings": window(), **change}).status_code == status
+
+
+def test_body_size_limits():
+    assert client.post("/predict", content=b"x" * (A.MAX_BODY + 1)).status_code == 413
+    assert client.post("/predict", content=iter([b"{}"])).status_code == 411  # chunked, so no length
+
+
+def test_forecast_ignores_rows_from_the_future(monkeypatch):
+    now = pd.Timestamp(dt.datetime.now(A.PH).replace(tzinfo=None)).floor("h")
+    d = RAW[RAW["city"] == "manila"].tail(120).copy()
+    d["time"] = pd.date_range(end=now + pd.Timedelta(hours=48), periods=120, freq="h")
+    monkeypatch.setattr(F, "fetch_recent", lambda city, past_days: d)
+    r = client.get("/forecast/manila").json()
+    assert r["now"]["time"] == f"{now:%Y-%m-%dT%H:%M}"
+    assert [f["hours_ahead"] for f in r["forecast"]] == F.HORIZONS
+
+
+@pytest.mark.parametrize("path", ["/forecast/manila", "/drift"])
+def test_source_down_is_a_503_and_is_not_cached(path, monkeypatch):
+    assert client.get(path).status_code == 503
+    monkeypatch.setattr(F, "fetch_recent", lambda city, past_days: week().assign(pm2_5=np.nan))
+    assert client.get(path).status_code == 503
+    monkeypatch.setattr(F, "fetch_recent", lambda city, past_days: week()[week()["city"] == city["id"]])
+    assert client.get(path).status_code == 200
+
+
+def test_plain_pages():
+    assert client.get("/health").json()["status"] == "ok"
+    assert len(client.get("/cities").json()) == 29
+    assert client.get("/", follow_redirects=False).headers["location"] == "/docs"
+
+
+def test_drift_quiet_on_a_clean_week_and_json_safe():
+    r = D.drift(week())
+    assert r["status"] == "ok", r["reasons"]
+    json.dumps(r, allow_nan=False)
+
+
+@pytest.mark.parametrize("name", score.FAULTS)
+def test_drift_catches(name):
+    r = D.drift(score.FAULTS[name](week()))
+    assert r["status"] == "drift"
+    json.dumps(r, allow_nan=False)
+
+
+def test_psi_known_value():
+    ref = {"edges": [0.5], "share": [0.5, 0.5]}
+    assert D.psi(np.array([0, 1] * 50), ref) == 0
+    assert D.psi(np.array([0] * 90 + [1] * 10), ref) == pytest.approx(0.4 * np.log(1.8) - 0.4 * np.log(0.2))
+
+
+def test_fetch_refuses_a_changed_file(tmp_path):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.pkl").write_bytes(b"not the model")
+    lock = tmp_path / "models.lock"
+    lock.write_text((tmp_path / "src").as_uri() + "\n" + "0" * 64 + "  a.pkl\n")
+    with pytest.raises(SystemExit):
+        fetch_models.main(tmp_path / "models", lock)
+    assert not (tmp_path / "models" / "a.pkl").exists()
