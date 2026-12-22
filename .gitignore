@@ -1,0 +1,6 @@
+.env
+__pycache__/
+.venv/
+.pytest_cache/
+# fetched by fetch_models.py
+models/
