@@ -1,0 +1,54 @@
+{
+ "holdout": [
+  {
+   "hours_ahead": 1,
+   "n": 2875,
+   "model_mae": 0.448,
+   "naive_mae": 0.716,
+   "band_hit_pct": 87.1
+  },
+  {
+   "hours_ahead": 6,
+   "n": 2850,
+   "model_mae": 1.614,
+   "naive_mae": 2.798,
+   "band_hit_pct": 86.4
+  },
+  {
+   "hours_ahead": 12,
+   "n": 2820,
+   "model_mae": 1.919,
+   "naive_mae": 3.518,
+   "band_hit_pct": 86.5
+  },
+  {
+   "hours_ahead": 24,
+   "n": 2760,
+   "model_mae": 1.988,
+   "naive_mae": 2.263,
+   "band_hit_pct": 87.1
+  }
+ ],
+ "served_vs_offline": {
+  "n": 200,
+  "values_compared": 2400,
+  "largest_gap": 0.202,
+  "p50_ms": 156.9,
+  "p95_ms": 185.5
+ },
+ "drift_check": {
+  "weeks": 7,
+  "false_alarms": 0,
+  "caught": {
+   "PM2.5 sensor stuck on one value": 7,
+   "PM2.5 sent ten times too high": 7,
+   "PM2.5 replaced by noise": 7,
+   "Weather in the wrong units (F, 0-1, m/s, Pa)": 7,
+   "Temperature alone in Fahrenheit": 7,
+   "New: temperature and humidity swapped": 7,
+   "New: ozone missing": 7,
+   "New: PM2.5 reads half of the real value": 7,
+   "New: PM2.5 arrives 12 hours late": 7
+  }
+ }
+}
