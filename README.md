@@ -28,7 +28,7 @@ docker run -p 8000:8000 hangin-api
 curl localhost:8000/forecast/manila
 ```
 
-Tests, without Docker: `pip install -r requirements-dev.txt && python fetch_models.py && python -m pytest`.
+Without Docker (CI uses Python 3.13): `pip install -r requirements-dev.txt && python fetch_models.py`, then `python -m pytest` for the tests or `python -m uvicorn app:app` for the server.
 
 ## Architecture
 
@@ -47,9 +47,11 @@ flowchart LR
 | Endpoint | What it does |
 |---|---|
 | `GET /forecast/{city}` | live forecast 1, 6, 12 and 24 hours ahead, with a range |
-| `POST /predict` | the same from your own readings, 49 to 240 hours |
+| `POST /predict` | the same from your own readings, 49 to 240 of them, hourly |
 | `GET /drift` | rescores the model on the last 7 days and compares its inputs with training |
 | `GET /health` | model version and answer times |
+
+No forecast comes from thin data: at least 37 of the last 49 hours need a PM2.5 reading. `/predict` answers 422 otherwise. `/forecast` and `/drift` answer 503, also when the newest reading is over 3 hours old or Open-Meteo sends something unreadable.
 
 Model files are pickles, which can run code when opened, so each one must match a hash in `models.lock` before it is loaded.
 
@@ -57,7 +59,7 @@ Model files are pickles, which can run code when opened, so each one must match 
 
 **Does the API give the same answer as the original code?** On 200 past windows (2,400 values) the largest gap was 0.2 µg/m³.
 
-**How fast?** Half of `/predict` calls finish in 157 ms on my laptop, 95% in 186 ms. From my laptop to the free server, which has a tenth of a CPU, the middle of 10 calls was 1.2 seconds.
+**How fast?** Half of `/predict` calls finish in 149 ms on my laptop, 95% in 187 ms. From my laptop to the free server, which has a tenth of a CPU, the middle of 10 calls was 1.2 seconds.
 
 **Is the 80% range honest?** It was too wide at first and held 86% to 87%. I refitted its width on 28 October to 26 November, before the scored weeks begin, with `offline/margins.py`:
 
@@ -90,12 +92,12 @@ What the tests changed:
 - **The usual rule was unusable here.** "Alarm when PSI is over 0.25" would fire on 38% of normal weeks for PM2.5 and 76% for carbon monoxide, because seasons shift. (PSI measures how far a set of values has moved from another.)
 - **Input drift alone missed two faults**: pure noise, and temperature sent in Fahrenheit. Rules 3 and 4 were added after I saw that, which is why the four new faults matter more than the first five.
 
-33 tests run in CI, which also boots the container with the server's 512 MB memory limit.
+55 tests run in CI, which also boots the container with the server's 512 MB memory limit.
 
 ## Limitations
 
 - Only five of the 29 cities were in training and scoring. The API marks the others with `"scored_city": false`.
-- The 80% is an average. For the 24 hour forecast it runs from 76% in Quezon City to 91% in Baguio, and from 73% to 87% week to week.
+- The 80% is an average. For the 24 hour forecast it runs from 76% in Quezon City to 91% in Baguio, and from 76% to 87% over the three full weeks from 27 November.
 - The same readings can give a slightly different forecast on Windows and on Linux: up to 0.5 µg/m³, on about 9% of the 1 hour forecasts. `sin()` differs there in the 16th decimal, and the model learned to split on that digit. Rounding it away made the 1 hour error 6% worse (0.548 to 0.582 on 3,595 forecasts), so the numbers here come from Linux, where it is served.
 - The true values come from Open-Meteo, which is itself a model, not street sensors.
 - The model is a fixed copy from 26 November 2026. Hangin' retrains monthly and this does not follow.
@@ -110,7 +112,7 @@ What the tests changed:
 
 ## Card summary
 
-A trained model is no use inside a notebook, so I served an air quality forecaster as a public API with Docker, CI and a daily check that caught 28 of 28 faults it had not been designed around.
+A trained model is no use inside a notebook, so I served an air quality forecaster as a public API with Docker, CI and a daily drift check that caught 4 kinds of fault it had not been designed around, in all 28 test weeks.
 It beats "no change" by 12% to 45% on 2,760 to 2,875 forecasts per horizon made after the model was frozen.
 
 ## License
