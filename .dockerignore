@@ -1,0 +1,7 @@
+.venv
+.git
+models
+offline
+tests
+__pycache__
+.env
