@@ -64,9 +64,9 @@ Model files are pickles, which can run code when opened, so each one must match 
 | Ahead | Average width before | After | Real values inside, before | After |
 |---|---|---|---|---|
 | 1 hour | 1.66 µg/m³ | 1.48 | 87.1% | 81.5% |
-| 6 hours | 5.97 | 5.47 | 86.4% | 82.0% |
-| 12 hours | 7.41 | 6.81 | 86.5% | 81.6% |
-| 24 hours | 7.62 | 6.75 | 87.1% | 79.9% |
+| 6 hours | 5.97 | 5.47 | 86.4% | 81.9% |
+| 12 hours | 7.41 | 6.81 | 86.5% | 81.7% |
+| 24 hours | 7.62 | 6.77 | 87.1% | 80.0% |
 
 - I also tried refitting the width every hour from the last 7, 14 or 28 days. It landed within 2 points of the fixed one, so I kept the fixed one.
 - The scored weeks were not used to set the width, but I had seen their old scores first. That makes this a fair check, not a blind one.
@@ -95,7 +95,8 @@ What the tests changed:
 ## Limitations
 
 - Only five of the 29 cities were in training and scoring. The API marks the others with `"scored_city": false`.
-- The 80% is an average. For the 24 hour forecast it runs from 75% in Quezon City to 91% in Baguio, and from 75% to 86% week to week.
+- The 80% is an average. For the 24 hour forecast it runs from 76% in Quezon City to 91% in Baguio, and from 73% to 87% week to week.
+- The same readings can give a slightly different forecast on Windows and on Linux: up to 0.5 µg/m³, on about 9% of the 1 hour forecasts. `sin()` differs there in the 16th decimal, and the model learned to split on that digit. Rounding it away made the 1 hour error 6% worse (0.548 to 0.582 on 3,595 forecasts), so the numbers here come from Linux, where it is served.
 - The true values come from Open-Meteo, which is itself a model, not street sensors.
 - The model is a fixed copy from 26 November 2026. Hangin' retrains monthly and this does not follow.
 - The free server sleeps when idle, and timings reset when it restarts.
@@ -103,6 +104,7 @@ What the tests changed:
 
 ## What I would do next
 
+- Retrain on rounded inputs, so every machine gives the same forecast.
 - Load the newest Hangin' release automatically, but only if it beats the running model on recent weeks.
 - Give each city its own range width, once there are enough weeks to set it without guessing.
 

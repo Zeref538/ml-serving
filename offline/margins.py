@@ -4,6 +4,8 @@ The margins that ship with the model were set on training-time data and turned o
 These use 28 October to 26 November 2026: after training stopped, before the weeks score.py grades.
 
     python offline/margins.py      print the numbers to paste into MARGINS in model.py
+
+Run it on Linux, like the server: Windows gives slightly different numbers (see Limitations in the README).
 """
 import pathlib
 import sys

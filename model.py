@@ -12,7 +12,7 @@ HERE = pathlib.Path(__file__).parent
 META = json.loads((HERE / "models" / "meta.json").read_text())
 # How far to widen the raw range, in µg/m³, per hours ahead. From offline/margins.py: the ones in
 # meta.json were too wide on real data. A test fails if these stop matching the loaded models.
-MARGINS = {1: 0.078, 6: 0.328, 12: 0.287, 24: 0.196}
+MARGINS = {1: 0.078, 6: 0.328, 12: 0.285, 24: 0.205}
 CITY = {c["id"]: c for c in F.ALL_CITIES}
 
 

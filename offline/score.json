@@ -13,15 +13,15 @@
    "n": 2850,
    "model_mae": 1.614,
    "naive_mae": 2.798,
-   "band_hit_pct": 82.0,
+   "band_hit_pct": 81.9,
    "band_width": 5.47
   },
   {
    "hours_ahead": 12,
    "n": 2820,
-   "model_mae": 1.919,
+   "model_mae": 1.918,
    "naive_mae": 3.518,
-   "band_hit_pct": 81.6,
+   "band_hit_pct": 81.7,
    "band_width": 6.81
   },
   {
@@ -29,8 +29,8 @@
    "n": 2760,
    "model_mae": 1.988,
    "naive_mae": 2.263,
-   "band_hit_pct": 79.9,
-   "band_width": 6.75
+   "band_hit_pct": 80.0,
+   "band_width": 6.77
   }
  ],
  "served_vs_offline": {
