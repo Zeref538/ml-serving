@@ -87,6 +87,8 @@ Model files are pickles, which can run code when opened, so each one must match 
 | 5 faults I built the rules around, 7 weeks each | 35 of 35 caught |
 | 4 new faults written after the rules were fixed, 7 weeks each | 28 of 28 caught |
 
+The first row is saved in `reference.json`, written by `offline/make_reference.py` from the training history, which is not in this repo. The other rows are in `offline/score.json`.
+
 What the tests changed:
 
 - **The usual rule was unusable here.** "Alarm when PSI is over 0.25" would fire on 38% of normal weeks for PM2.5 and 76% for carbon monoxide, because seasons shift. (PSI measures how far a set of values has moved from another.)
