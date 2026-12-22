@@ -34,6 +34,14 @@ def week(end=None):
     return RAW[(RAW["time"] <= end) & (RAW["time"] > end - pd.Timedelta(days=9))]
 
 
+def live(city="manila", hours=120, ahead=48):
+    """What fetch_recent hands back: hourly rows ending `ahead` hours from now."""
+    now = pd.Timestamp(dt.datetime.now(A.PH).replace(tzinfo=None)).floor("h")
+    d = RAW[RAW["city"] == city].tail(hours).copy()
+    d["time"] = pd.date_range(end=now + pd.Timedelta(hours=ahead), periods=hours, freq="h")
+    return d
+
+
 @pytest.fixture(autouse=True)
 def fresh(monkeypatch):
     """No test may touch the network, and none may reuse another's cache."""
@@ -93,8 +101,7 @@ def test_body_size_limits():
 
 def test_forecast_ignores_rows_from_the_future(monkeypatch):
     now = pd.Timestamp(dt.datetime.now(A.PH).replace(tzinfo=None)).floor("h")
-    d = RAW[RAW["city"] == "manila"].tail(120).copy()
-    d["time"] = pd.date_range(end=now + pd.Timedelta(hours=48), periods=120, freq="h")
+    d = live()
     monkeypatch.setattr(F, "fetch_recent", lambda city, past_days: d)
     r = client.get("/forecast/manila").json()
     assert r["now"]["time"] == f"{now:%Y-%m-%dT%H:%M}"
@@ -106,7 +113,7 @@ def test_source_down_is_a_503_and_is_not_cached(path, monkeypatch):
     assert client.get(path).status_code == 503
     monkeypatch.setattr(F, "fetch_recent", lambda city, past_days: week().assign(pm2_5=np.nan))
     assert client.get(path).status_code == 503
-    monkeypatch.setattr(F, "fetch_recent", lambda city, past_days: week()[week()["city"] == city["id"]])
+    monkeypatch.setattr(F, "fetch_recent", lambda city, past_days: live(city["id"], 216, 0))
     assert client.get(path).status_code == 200
 
 
@@ -168,3 +175,37 @@ def test_impossible_values_are_a_422(field, value):
     body = json.dumps({"city": "manila", "readings": rows}).replace('"HERE"', value)
     r = client.post("/predict", content=body, headers={"content-type": "application/json"})
     assert r.status_code == 422, r.text
+
+
+@pytest.mark.parametrize("bad", [
+    lambda d: d.drop(columns="pm2_5"),
+    lambda d: d.assign(pm2_5="abc"),
+    lambda d: d.assign(pm2_5=-999.0),
+    lambda d: d.assign(pm2_5=1e9),
+    lambda d: d.assign(time=d["time"] - pd.Timedelta(hours=4)),  # stale
+    lambda d: d.tail(1),
+])
+def test_useless_readings_from_the_source_are_a_503(bad, monkeypatch):
+    monkeypatch.setattr(F, "fetch_recent", lambda city, past_days: bad(live(ahead=0)))
+    assert client.get("/forecast/manila").status_code == 503
+
+
+def test_an_answer_without_readings_is_a_503(monkeypatch):
+    class Reply:
+        status_code = 200
+
+        def json(self):
+            return {"error": True}
+    monkeypatch.setattr(requests, "get", lambda *a, **k: Reply())
+    assert client.get("/forecast/manila").status_code == 503
+
+
+@pytest.mark.parametrize("rows, status", [
+    ([window()[-1]] * 49, 422),  # one hour, 49 times
+    (window(hours=196)[::4], 422),  # every fourth hour
+    (window(hours=120)[:60] + window(hours=120)[72:90:3] + window(hours=120)[90:], 422),  # 36 of the last 49
+    (window(hours=120)[:60] + window(hours=120)[71:89:3] + window(hours=120)[89:], 200),  # 37
+    (window(hours=49)[:12] + window(hours=49)[13:] + window(hours=60)[:1], 200),  # one hour missed
+])
+def test_predict_needs_the_hours_the_lags_look_at(rows, status):
+    assert client.post("/predict", json={"city": "manila", "readings": rows}).status_code == status

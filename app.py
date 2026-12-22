@@ -20,6 +20,9 @@ import model as M
 
 STARTED = time.time()
 MAX_BODY = 200_000  # 240 hours of readings is about 90 kB
+# The model looks back 48 hours. Sensors miss some, so 37 of the last 49 will do.
+HISTORY, NEEDED = 49, 37
+STALE = pd.Timedelta(hours=3)  # the longest gap features.py fills
 PH = dt.timezone(dt.timedelta(hours=8))
 took = collections.deque(maxlen=1000)  # ponytail: one process, resets on restart; use Prometheus if there are ever two
 
@@ -52,16 +55,24 @@ def bad_input(request, exc):
 
 @app.exception_handler(requests.RequestException)
 def upstream_down(request, exc):
-    return JSONResponse({"detail": "Open-Meteo, the weather source, is not answering. Try again in a minute."}, 503)
+    return JSONResponse({"detail": "Open-Meteo, the weather source, is not giving usable readings. Try again in a minute."}, 503)
+
+
+def enough_history(times):
+    """Are most of the hours the lags need really there? Without them the model still answers, and sounds sure."""
+    return times[times > times.max() - pd.Timedelta(hours=HISTORY)].dt.floor("h").nunique() >= NEEDED
 
 
 def observed(city, past_days):
     """Readings up to the current hour. Open-Meteo also returns its own forecast rows."""
-    df = F.fetch_recent(city, past_days=past_days)
+    try:
+        df = F.fetch_recent(city, past_days=past_days).astype(dict.fromkeys(D.RAW, float))
+    except (KeyError, TypeError, ValueError) as e:
+        raise requests.RequestException("unreadable answer") from e
     now = dt.datetime.now(PH).replace(tzinfo=None)
-    df = df[(df["time"] <= now) & df["pm2_5"].notna()]
-    if df.empty:
-        raise requests.RequestException("no PM2.5 readings came back")
+    df = df[(df["time"] <= now) & df["pm2_5"].between(0, 1000)]  # the same limits /predict has
+    if df.empty or df["time"].max() < now - STALE or not enough_history(df["time"]):
+        raise requests.RequestException("too few recent PM2.5 readings came back")
     return df
 
 
@@ -128,7 +139,8 @@ class Reading(BaseModel):
 class Readings(BaseModel):
     city: City
     readings: list[Reading] = Field(min_length=49, max_length=240,
-                                    description="Hourly, in Philippine time. 49 hours fill every lag the model uses.")
+                                    description="Hourly, in Philippine time. 49 hours fill every lag the model uses; "
+                                                "at least 37 of the last 49 must be there.")
 
 
 @app.post("/predict")
@@ -138,6 +150,8 @@ def predict(body: Readings):
     df["time"] = pd.to_datetime(df["time"]).dt.floor("h")
     if df["time"].max() - df["time"].min() > pd.Timedelta(days=10):
         raise HTTPException(422, "readings must fit inside 10 days")
+    if not enough_history(df["time"]):
+        raise HTTPException(422, f"the last {HISTORY} hours need readings for at least {NEEDED} of them")
     c = M.CITY[body.city.value]
     df = df.assign(city=c["id"], lat=c["lat"], lon=c["lon"]).astype({v: float for v in D.RAW})
     return {"city": c["name"], "model": M.META["data_end"], **M.forecast(df)}
