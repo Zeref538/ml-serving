@@ -117,6 +117,46 @@ def test_source_down_is_a_503_and_is_not_cached(path, monkeypatch):
     assert client.get(path).status_code == 200
 
 
+def saved(hours_old, **change):
+    """Hangin's published file, as the backup reads it."""
+    made = pd.Timestamp(dt.datetime.now(A.PH).replace(tzinfo=None)).floor("h") - pd.Timedelta(hours=hours_old)
+    level = {"pm2_5": 9.0, "aqi": 50, "category": "Good", "advice": "Fine."}
+    city = {"id": "manila", "now": {"time": f"{made:%Y-%m-%dT%H:%M}", **level},
+            "forecast": [{"horizon_h": h, "low": 8.0, "high": 10.0, **level} for h in F.HORIZONS], **change}
+
+    class Reply:
+        raise_for_status = staticmethod(lambda: None)
+        json = staticmethod(lambda: {"cities": [{"id": "cebu"}, city]})
+    return lambda url, **k: Reply() if url == A.SAVED else (_ for _ in ()).throw(requests.HTTPError("429"))
+
+
+@pytest.mark.parametrize("hours_old, left", [(0, [1, 6, 12, 24]), (1, [6, 12, 24]), (7, [12, 24])])
+def test_source_down_falls_back_to_the_saved_forecast(hours_old, left, monkeypatch, capsys):
+    monkeypatch.setattr(requests, "get", saved(hours_old))
+    r = client.get("/forecast/manila")
+    assert r.status_code == 200 and r.json()["live"] is False and r.json()["model"] is None
+    assert [f["hours_ahead"] for f in r.json()["forecast"]] == left
+    made = pd.Timestamp(r.json()["now"]["time"])
+    assert [pd.Timestamp(f["time"]) - made for f in r.json()["forecast"]] == [pd.Timedelta(hours=h) for h in left]
+    assert "429" in capsys.readouterr().out  # the log says why
+
+
+@pytest.mark.parametrize("bad", [saved(13), saved(-3), saved(0, forecast=None), saved(0, now={}), saved(0, id="davao")])
+def test_an_old_or_broken_saved_forecast_is_a_503(bad, monkeypatch):
+    monkeypatch.setattr(requests, "get", bad)
+    assert client.get("/forecast/manila").status_code == 503
+
+
+def test_saved_and_live_answers_have_the_same_fields(monkeypatch):
+    monkeypatch.setattr(requests, "get", saved(0))
+    backup = client.get("/forecast/manila").json()
+    A.cached_forecast.cache_clear()
+    monkeypatch.setattr(F, "fetch_recent", lambda city, past_days: live(ahead=0))
+    fresh = client.get("/forecast/manila").json()
+    assert fresh["live"] is True and fresh.keys() == backup.keys()
+    assert fresh["now"].keys() == backup["now"].keys() and fresh["forecast"][0].keys() == backup["forecast"][0].keys()
+
+
 def test_plain_pages():
     assert client.get("/health").json()["status"] == "ok"
     assert len(client.get("/cities").json()) == 29
@@ -193,6 +233,7 @@ def test_useless_readings_from_the_source_are_a_503(bad, monkeypatch):
 def test_an_answer_without_readings_is_a_503(monkeypatch):
     class Reply:
         status_code = 200
+        raise_for_status = staticmethod(lambda: None)
 
         def json(self):
             return {"error": True}

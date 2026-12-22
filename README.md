@@ -51,7 +51,9 @@ flowchart LR
 | `GET /drift` | rescores the model on the last 7 days and compares its inputs with training |
 | `GET /health` | model version and answer times |
 
-No forecast comes from thin data: at least 37 of the last 49 hours need a PM2.5 reading. `/predict` answers 422 otherwise. `/forecast` and `/drift` answer 503, also when the newest reading is over 3 hours old or Open-Meteo sends something unreadable.
+No forecast comes from thin data: at least 37 of the last 49 hours need a PM2.5 reading. `/predict` answers 422 otherwise. `/forecast` and `/drift` treat it as a failed source, like a refusal, an unreadable answer or a newest reading over 3 hours old.
+
+When the source fails, `/forecast` returns the last forecast saved by the [Hangin' site](https://github.com/Zeref538/hangin), which runs the same kind of model, with `"live": false`. It drops the hours that have passed and answers 503 if the file is over 12 hours old. `/drift` has no backup and answers 503.
 
 Model files are pickles, which can run code when opened, so each one must match a hash in `models.lock` before it is loaded.
 
@@ -94,7 +96,7 @@ What the tests changed:
 - **The usual rule was unusable here.** "Alarm when PSI is over 0.25" would fire on 38% of normal weeks for PM2.5 and 76% for carbon monoxide, because seasons shift. (PSI measures how far a set of values has moved from another.)
 - **Input drift alone missed two faults**: pure noise, and temperature sent in Fahrenheit. Rules 3 and 4 were added after I saw that, which is why the four new faults matter more than the first five.
 
-55 tests run in CI, which also boots the container with the server's 512 MB memory limit.
+64 tests run in CI, which also boots the container with the server's 512 MB memory limit.
 
 ## Limitations
 
@@ -103,6 +105,7 @@ What the tests changed:
 - The same readings can give a slightly different forecast on Windows and on Linux: up to 0.5 µg/m³, on about 9% of the 1 hour forecasts. `sin()` differs there in the 16th decimal, and the model learned to split on that digit. Rounding it away made the 1 hour error 6% worse (0.548 to 0.582 on 3,595 forecasts), so the numbers here come from Linux, where it is served.
 - The true values come from Open-Meteo, which is itself a model, not street sensors.
 - The model is a fixed copy from 26 November 2026. Hangin' retrains monthly and this does not follow.
+- The free server shares its internet address with other people's apps, and Open-Meteo can refuse that address. Then forecasts come from the saved file, up to 12 hours old, and the daily drift check skips the day with a warning.
 - The free server sleeps when idle, and timings reset when it restarts.
 - No login or rate limit. It holds no private data, and runs on a free plan with nothing to bill.
 

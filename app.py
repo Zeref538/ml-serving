@@ -24,6 +24,8 @@ MAX_BODY = 200_000  # 240 hours of readings is about 90 kB
 HISTORY, NEEDED = 49, 37
 STALE = pd.Timedelta(hours=3)  # the longest gap features.py fills
 PH = dt.timezone(dt.timedelta(hours=8))
+# The Hangin' site publishes this model's forecasts a few times a day
+SAVED = "https://raw.githubusercontent.com/Zeref538/hangin/master/web/public/forecasts.json"
 took = collections.deque(maxlen=1000)  # ponytail: one process, resets on restart; use Prometheus if there are ever two
 
 app = FastAPI(title="Hangin' forecast API", version=M.META["data_end"],
@@ -55,6 +57,7 @@ def bad_input(request, exc):
 
 @app.exception_handler(requests.RequestException)
 def upstream_down(request, exc):
+    print(f"{request.url.path}: {exc}", flush=True)  # the reason, for the server log
     return JSONResponse({"detail": "Open-Meteo, the weather source, is not giving usable readings. Try again in a minute."}, 503)
 
 
@@ -76,9 +79,31 @@ def observed(city, past_days):
     return df
 
 
+def saved_forecast(city_id):
+    """The last forecast Hangin' published, without the hours that have passed. At most 12 hours old."""
+    r = requests.get(SAVED, timeout=10)
+    r.raise_for_status()
+    now = pd.Timestamp(dt.datetime.now(PH).replace(tzinfo=None))
+    try:
+        city = next(c for c in r.json()["cities"] if c["id"] == city_id)
+        made = pd.Timestamp(city["now"]["time"])
+        rows = [{"hours_ahead": f["horizon_h"], "time": f"{made + pd.Timedelta(hours=f['horizon_h']):%Y-%m-%dT%H:%M}",
+                 **{k: f[k] for k in ("pm2_5", "low", "high", "aqi", "category", "advice")}} for f in city["forecast"]]
+    except (KeyError, TypeError, ValueError, StopIteration) as e:
+        raise requests.RequestException("unreadable saved forecast") from e
+    rows = [f for f in rows if pd.Timestamp(f["time"]) > now]
+    if not rows or not pd.Timedelta(0) <= now - made <= pd.Timedelta(hours=12):
+        raise requests.RequestException(f"the saved forecast is from {made}")
+    return {"live": False, "model": None, "now": city["now"], "forecast": rows}
+
+
 @functools.lru_cache(maxsize=64)
 def cached_forecast(city_id, slot):
-    return M.forecast(observed(M.CITY[city_id], 3))
+    try:
+        return {"live": True, **M.forecast(observed(M.CITY[city_id], 3))}
+    except requests.RequestException as e:
+        print(f"{city_id}: {e}, using the saved forecast", flush=True)
+        return saved_forecast(city_id)
 
 
 @functools.lru_cache(maxsize=1)
@@ -102,7 +127,9 @@ def cities():
 
 @app.get("/forecast/{city}")
 def get_forecast(city: City):
-    """Live forecast from the latest readings. Refreshes every 10 minutes."""
+    """Live forecast from the latest readings. Refreshes every 10 minutes.
+    `live` is false when the weather source refused, and this is the last forecast the Hangin' site saved.
+    `model` is then empty, as the site may run a newer one."""
     c = M.CITY[city.value]
     return {"city": c["name"], "scored_city": c in F.CITIES, "model": M.META["data_end"],
             **cached_forecast(c["id"], int(time.time() // 600))}
