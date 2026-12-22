@@ -1,0 +1,103 @@
+# ml-serving
+
+[Hangin'](https://hangin-zeref.vercel.app) forecasts air quality for 29 Philippine cities, but its model only ran inside its own website. This puts the same model behind a public API that anyone can call, and checks every day that it is still right.
+
+**Try it:** https://hangin-api.onrender.com/forecast/manila (the free server sleeps, so the first call can take a minute) · [all endpoints](https://hangin-api.onrender.com/docs)
+
+![Calling the forecast, drift and health endpoints](docs/demo.gif)
+
+## Result
+
+PM2.5 forecast error (mean absolute error, µg/m³) on data after the model was frozen, 27 November 2026 on, in the five training cities:
+
+| Ahead | Model | Baseline: "no change" | Forecasts | True value inside the 80% range |
+|---|---|---|---|---|
+| 1 hour | **0.45** | 0.72 | 2,875 | 87% |
+| 6 hours | **1.61** | 2.80 | 2,850 | 86% |
+| 12 hours | **1.92** | 3.52 | 2,820 | 87% |
+| 24 hours | **1.99** | 2.26 | 2,760 | 87% |
+
+- The 24 hour win is thin: 12% better than assuming nothing changes.
+- The range is a little too wide. It should hold 80% and holds 86% to 87%.
+
+## Run it
+
+```
+docker build -t hangin-api .
+docker run -p 8000:8000 hangin-api
+curl localhost:8000/forecast/manila
+```
+
+Tests, without Docker: `pip install -r requirements-dev.txt && python fetch_models.py && python -m pytest`.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  G[GitHub release<br>12 model files] -->|checked against models.lock| B[Docker image]
+  P[push to main] --> T[CI: tests and container]
+  P --> R[Render, free plan]
+  B --> R
+  O[Open-Meteo<br>live readings] --> R
+  R --> U["/forecast and /predict"]
+  C[daily GitHub Action] -->|/health /forecast /drift| R
+  C -->|fails and emails me| M[me]
+```
+
+| Endpoint | What it does |
+|---|---|
+| `GET /forecast/{city}` | live forecast 1, 6, 12 and 24 hours ahead, with a range |
+| `POST /predict` | the same from your own readings, 49 to 240 hours |
+| `GET /drift` | rescores the model on the last 7 days and compares its inputs with training |
+| `GET /health` | model version and answer times |
+
+Model files are pickles, which can run code when opened, so each one must match a hash in `models.lock` before it is loaded.
+
+## Evaluation
+
+**Does the API give the same answer as the original code?** On 200 past windows (2,400 values) the largest gap was 0.2 µg/m³.
+
+**How fast?** Half of `/predict` calls finish in 157 ms on my laptop, 95% in 186 ms. From my laptop to the free server, which has a tenth of a CPU, the middle of 10 calls was 1.2 seconds.
+
+**Does the drift check work?** `/drift` raises an alarm if any of these is true:
+
+1. The model is no better than "no change" at some horizon.
+2. Three or more inputs look unlike training. Each has its own limit, set from normal weeks.
+3. More than 5% of an input falls outside anything seen in training.
+4. PM2.5 jumps between hours more than in the worst training week.
+
+| Test | Result |
+|---|---|
+| 251 normal training weeks | 1.2% false alarms |
+| 7 clean weeks the check had not seen | 0 false alarms |
+| 5 faults I built the rules around, 7 weeks each | 35 of 35 caught |
+| 4 new faults written after the rules were fixed, 7 weeks each | 28 of 28 caught |
+
+What the tests changed:
+
+- **The usual rule was unusable here.** "Alarm when PSI is over 0.25" would fire on 38% of normal weeks for PM2.5 and 76% for carbon monoxide, because seasons shift. (PSI measures how far a set of values has moved from another.)
+- **Input drift alone missed two faults**: pure noise, and temperature sent in Fahrenheit. Rules 3 and 4 were added after I saw that, which is why the four new faults matter more than the first five.
+
+32 tests run in CI, which also boots the container with the server's 512 MB memory limit.
+
+## Limitations
+
+- Only five of the 29 cities were in training and scoring. The API marks the others with `"scored_city": false`.
+- The true values come from Open-Meteo, which is itself a model, not street sensors.
+- The model is a fixed copy from 26 November 2026. Hangin' retrains monthly and this does not follow.
+- The free server sleeps when idle, and timings reset when it restarts.
+- No login or rate limit. It holds no private data, and runs on a free plan with nothing to bill.
+
+## What I would do next
+
+- Load the newest Hangin' release automatically, but only if it beats the running model on recent weeks.
+- Narrow the range so it holds close to 80%.
+
+## Card summary
+
+A trained model is no use inside a notebook, so I served an air quality forecaster as a public API with Docker, CI and a daily check that caught 28 of 28 faults it had not been designed around.
+It beats "no change" by 12% to 45% on 2,760 to 2,875 forecasts per horizon made after the model was frozen.
+
+## License
+
+MIT. Weather and air quality data: [Open-Meteo](https://open-meteo.com), CC BY 4.0.
