@@ -155,3 +155,16 @@ def test_fetch_refuses_a_changed_file(tmp_path):
 def test_daily_check_only_fails_on_real_problems(health, drift, exit_code, monkeypatch):
     monkeypatch.setattr(check_live, "get", lambda url, **k: health if url.endswith("/health") else drift)
     assert check_live.main("http://x") == exit_code
+
+
+@pytest.mark.parametrize("field, value", [
+    ("pm2_5", "NaN"), ("pm10", "Infinity"), ("pm2_5", "1e999"),
+    ("time", '"9999-12-31T23:00:00-12:00"'), ("time", '"0001-01-01T00:00:00+14:00"'),
+    ("time", '"2099-01-01T00:00"'), ("time", '"1900-01-01T00:00"'),
+])
+def test_impossible_values_are_a_422(field, value):
+    rows = window()
+    rows[0] = {**rows[0], field: "HERE"}
+    body = json.dumps({"city": "manila", "readings": rows}).replace('"HERE"', value)
+    r = client.post("/predict", content=body, headers={"content-type": "application/json"})
+    assert r.status_code == 422, r.text

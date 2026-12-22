@@ -10,8 +10,9 @@ import numpy as np
 import pandas as pd
 import requests
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 import drift as D
 import features as F
@@ -41,6 +42,12 @@ async def guard_and_time(request: Request, call_next):
     if request.url.path.startswith(("/forecast", "/predict")):
         took.append(1000 * (time.perf_counter() - start))
     return response
+
+
+@app.exception_handler(RequestValidationError)
+def bad_input(request, exc):
+    # without the echoed input: NaN and Infinity cannot be written as JSON, so echoing them was a 500
+    return JSONResponse({"detail": [{k: e[k] for k in ("type", "loc", "msg")} for e in exc.errors()]}, 422)
 
 
 @app.exception_handler(requests.RequestException)
@@ -108,6 +115,15 @@ class Reading(BaseModel):
     surface_pressure: float | None = Field(None, ge=700, le=1100)
     boundary_layer_height: float | None = Field(None, ge=0, le=10000)
 
+    @field_validator("time")
+    @classmethod
+    def philippine_time(cls, t):
+        """No zone means Philippine time. Bounds are checked first: converting year 1 or 9999 overflows."""
+        t = t if t.tzinfo else t.replace(tzinfo=PH)
+        if not dt.datetime(2000, 1, 1, tzinfo=PH) <= t <= dt.datetime.now(PH) + dt.timedelta(days=1):
+            raise ValueError("time must be between the year 2000 and now")
+        return t.astimezone(PH).replace(tzinfo=None)
+
 
 class Readings(BaseModel):
     city: City
@@ -119,7 +135,7 @@ class Readings(BaseModel):
 def predict(body: Readings):
     """Forecast from your own readings, for example a sensor on your roof."""
     df = pd.DataFrame([r.model_dump() for r in body.readings])
-    df["time"] = pd.to_datetime([(t.astimezone(PH) if t.tzinfo else t).replace(tzinfo=None) for t in df["time"]]).floor("h")
+    df["time"] = pd.to_datetime(df["time"]).dt.floor("h")
     if df["time"].max() - df["time"].min() > pd.Timedelta(days=10):
         raise HTTPException(422, "readings must fit inside 10 days")
     c = M.CITY[body.city.value]
