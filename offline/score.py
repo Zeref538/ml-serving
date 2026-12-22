@@ -37,7 +37,8 @@ def holdout(raw):
         y, now = f["target"].to_numpy(), f["pm2_5"].to_numpy()
         out.append({"hours_ahead": h, "n": len(f), "model_mae": round(float(np.abs(mid - y).mean()), 3),
                     "naive_mae": round(float(np.abs(now - y).mean()), 3),
-                    "band_hit_pct": round(100 * float(((y >= low) & (y <= high)).mean()), 1)})
+                    "band_hit_pct": round(100 * float(((y >= low) & (y <= high)).mean()), 1),
+                    "band_width": round(float((high - low).mean()), 2)})
     return out
 
 

@@ -12,13 +12,13 @@ PM2.5 forecast error (mean absolute error, µg/m³) on data after the model was 
 
 | Ahead | Model | Baseline: "no change" | Forecasts | True value inside the 80% range |
 |---|---|---|---|---|
-| 1 hour | **0.45** | 0.72 | 2,875 | 87% |
-| 6 hours | **1.61** | 2.80 | 2,850 | 86% |
-| 12 hours | **1.92** | 3.52 | 2,820 | 87% |
-| 24 hours | **1.99** | 2.26 | 2,760 | 87% |
+| 1 hour | **0.45** | 0.72 | 2,875 | 82% |
+| 6 hours | **1.61** | 2.80 | 2,850 | 82% |
+| 12 hours | **1.92** | 3.52 | 2,820 | 82% |
+| 24 hours | **1.99** | 2.26 | 2,760 | 80% |
 
 - The 24 hour win is thin: 12% better than assuming nothing changes.
-- The range is a little too wide. It should hold 80% and holds 86% to 87%.
+- The range now does what it says: it should hold 80% of real values and holds 80% to 82%.
 
 ## Run it
 
@@ -59,6 +59,18 @@ Model files are pickles, which can run code when opened, so each one must match 
 
 **How fast?** Half of `/predict` calls finish in 157 ms on my laptop, 95% in 186 ms. From my laptop to the free server, which has a tenth of a CPU, the middle of 10 calls was 1.2 seconds.
 
+**Is the 80% range honest?** It was too wide at first and held 86% to 87%. I refitted its width on 28 October to 26 November, before the scored weeks begin, with `offline/margins.py`:
+
+| Ahead | Average width before | After | Real values inside, before | After |
+|---|---|---|---|---|
+| 1 hour | 1.66 µg/m³ | 1.48 | 87.1% | 81.5% |
+| 6 hours | 5.97 | 5.47 | 86.4% | 82.0% |
+| 12 hours | 7.41 | 6.81 | 86.5% | 81.6% |
+| 24 hours | 7.62 | 6.75 | 87.1% | 79.9% |
+
+- I also tried refitting the width every hour from the last 7, 14 or 28 days. It landed within 2 points of the fixed one, so I kept the fixed one.
+- The scored weeks were not used to set the width, but I had seen their old scores first. That makes this a fair check, not a blind one.
+
 **Does the drift check work?** `/drift` raises an alarm if any of these is true:
 
 1. The model is no better than "no change" at some horizon.
@@ -78,11 +90,12 @@ What the tests changed:
 - **The usual rule was unusable here.** "Alarm when PSI is over 0.25" would fire on 38% of normal weeks for PM2.5 and 76% for carbon monoxide, because seasons shift. (PSI measures how far a set of values has moved from another.)
 - **Input drift alone missed two faults**: pure noise, and temperature sent in Fahrenheit. Rules 3 and 4 were added after I saw that, which is why the four new faults matter more than the first five.
 
-32 tests run in CI, which also boots the container with the server's 512 MB memory limit.
+33 tests run in CI, which also boots the container with the server's 512 MB memory limit.
 
 ## Limitations
 
 - Only five of the 29 cities were in training and scoring. The API marks the others with `"scored_city": false`.
+- The 80% is an average. For the 24 hour forecast it runs from 75% in Quezon City to 91% in Baguio, and from 75% to 86% week to week.
 - The true values come from Open-Meteo, which is itself a model, not street sensors.
 - The model is a fixed copy from 26 November 2026. Hangin' retrains monthly and this does not follow.
 - The free server sleeps when idle, and timings reset when it restarts.
@@ -91,7 +104,7 @@ What the tests changed:
 ## What I would do next
 
 - Load the newest Hangin' release automatically, but only if it beats the running model on recent weeks.
-- Narrow the range so it holds close to 80%.
+- Give each city its own range width, once there are enough weeks to set it without guessing.
 
 ## Card summary
 

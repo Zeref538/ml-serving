@@ -5,36 +5,40 @@
    "n": 2875,
    "model_mae": 0.448,
    "naive_mae": 0.716,
-   "band_hit_pct": 87.1
+   "band_hit_pct": 81.5,
+   "band_width": 1.48
   },
   {
    "hours_ahead": 6,
    "n": 2850,
    "model_mae": 1.614,
    "naive_mae": 2.798,
-   "band_hit_pct": 86.4
+   "band_hit_pct": 82.0,
+   "band_width": 5.47
   },
   {
    "hours_ahead": 12,
    "n": 2820,
    "model_mae": 1.919,
    "naive_mae": 3.518,
-   "band_hit_pct": 86.5
+   "band_hit_pct": 81.6,
+   "band_width": 6.81
   },
   {
    "hours_ahead": 24,
    "n": 2760,
    "model_mae": 1.988,
    "naive_mae": 2.263,
-   "band_hit_pct": 87.1
+   "band_hit_pct": 79.9,
+   "band_width": 6.75
   }
  ],
  "served_vs_offline": {
   "n": 200,
   "values_compared": 2400,
-  "largest_gap": 0.202,
-  "p50_ms": 156.9,
-  "p95_ms": 185.5
+  "largest_gap": 0.239,
+  "p50_ms": 149.0,
+  "p95_ms": 187.2
  },
  "drift_check": {
   "weeks": 7,

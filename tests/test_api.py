@@ -16,6 +16,7 @@ import check_live  # noqa: E402
 import drift as D  # noqa: E402
 import features as F  # noqa: E402
 import fetch_models  # noqa: E402
+import margins  # noqa: E402
 import model as M  # noqa: E402
 import score  # noqa: E402
 
@@ -57,6 +58,11 @@ def test_predict_matches_the_offline_table():
 def test_model_beats_naive_on_the_holdout():
     for r in score.holdout(RAW):
         assert r["model_mae"] < r["naive_mae"], r
+        assert 78 <= r["band_hit_pct"] <= 83, r
+
+
+def test_margins_belong_to_the_loaded_models():
+    assert M.MARGINS == pytest.approx(margins.fit(RAW), abs=0.002)
 
 
 def test_readings_in_any_order_and_timezone_give_the_same_answer():
